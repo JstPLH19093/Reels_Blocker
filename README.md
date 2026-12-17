@@ -1,6 +1,6 @@
 # Reels Blocker
 
-Android-App (C# / .NET 9 for Android), die nur den **Reels-Bereich** sperrt – nicht die ganze App.
+Android-App (C# / .NET 10 for Android), die nur den **Reels-Bereich** sperrt – nicht die ganze App.
 
 - Überwacht: Instagram Reels, TikTok (ganze App, da nur Kurzvideos), YouTube Shorts
 - Einstellbares Tageslimit (1–240 Minuten)

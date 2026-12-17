@@ -21,7 +21,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Android-Workload installieren
         run: dotnet workload install android
@@ -29,11 +29,11 @@ jobs:
       - name: Android-SDK-Teile installieren
         run: >
           dotnet build ReelsBlocker/ReelsBlocker.csproj -t:InstallAndroidDependencies
-          -f net9.0-android -p:AndroidSdkDirectory=$ANDROID_HOME -p:AcceptAndroidSDKLicenses=True
+          -f net10.0-android -p:AndroidSdkDirectory=$ANDROID_HOME -p:AcceptAndroidSDKLicenses=True
 
       - name: APK bauen
         run: >
-          dotnet publish ReelsBlocker/ReelsBlocker.csproj -c Release -f net9.0-android
+          dotnet publish ReelsBlocker/ReelsBlocker.csproj -c Release -f net10.0-android
           -p:AndroidSdkDirectory=$ANDROID_HOME -o out
 
       - name: APK umbenennen
