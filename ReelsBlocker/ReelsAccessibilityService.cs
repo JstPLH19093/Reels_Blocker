@@ -99,7 +99,7 @@ public class ReelsAccessibilityService : AccessibilityService
         if (e == null || e.PackageName?.ToString() != Instagram) return;
         if (!BlockerState.IsLocked) return;
         long now = SystemClock.UptimeMillis();
-        if (now - _lastOverlayMs < 60) return;
+        if (now - _lastOverlayMs < 30) return;
         _lastOverlayMs = now;
         try { Check(countTime: false); } catch { }
     }
@@ -112,6 +112,28 @@ public class ReelsAccessibilityService : AccessibilityService
         IsRunning = false;
         _overlays.HideAll();
         base.OnDestroy();
+    }
+
+    bool _fastLoop;
+
+    /// <summary>Solange Sperr-Kästen sichtbar sind: alle 80 ms nachführen, damit sie beim Scrollen mitlaufen.</summary>
+    void FastTick()
+    {
+        if (!_running || !_overlays.AnyVisible) { _fastLoop = false; return; }
+        long now = SystemClock.UptimeMillis();
+        if (now - _lastOverlayMs >= 60)
+        {
+            _lastOverlayMs = now;
+            try { Check(countTime: false); } catch { }
+        }
+        _handler?.PostDelayed(FastTick, 80);
+    }
+
+    void EnsureFastLoop()
+    {
+        if (_fastLoop || _handler == null) return;
+        _fastLoop = true;
+        _handler.PostDelayed(FastTick, 80);
     }
 
     void Tick()
@@ -168,6 +190,7 @@ public class ReelsAccessibilityService : AccessibilityService
                 return;
             }
             _overlays.Show(ig.Videos);
+            if (_overlays.AnyVisible) EnsureFastLoop();
             return;
         }
 
@@ -187,6 +210,7 @@ public class ReelsAccessibilityService : AccessibilityService
     {
         public bool FullscreenViewer;
         public readonly List<Rect> Videos = new();
+        public Rect List = new();
     }
 
     ScanResult Scan(AccessibilityNodeInfo root, string pkg, string[] viewerMarkers, string[]? videoMarkers)
@@ -203,6 +227,13 @@ public class ReelsAccessibilityService : AccessibilityService
             var node = queue.Dequeue();
             visited++;
 
+            // größte scrollbare Fläche = der Feed (ohne obere Leiste und untere Navigation)
+            if (node.Scrollable && node.VisibleToUser)
+            {
+                node.GetBoundsInScreen(r);
+                if (r.Width() * r.Height() > res.List.Width() * res.List.Height()) res.List = new Rect(r);
+            }
+
             string id = ShortId(node.ViewIdResourceName);
             if (id.Length > 0)
             {
@@ -213,8 +244,8 @@ public class ReelsAccessibilityService : AccessibilityService
                     && !IgnoreIds.Any(x => id.Contains(x)))
                 {
                     node.GetBoundsInScreen(r);
-                    // nur große Flächen zählen (das eigentliche Video, nicht kleine Symbole)
-                    if (r.Width() > _screenW * 0.5f && r.Height() > _screenH * 0.12f)
+                    // nur Flächen in Videogröße: nicht kleine Symbole, nicht ganze Bereiche mit mehreren Posts
+                    if (r.Width() > _screenW * 0.5f && r.Height() > _screenH * 0.12f && r.Height() < _screenH * 0.85f)
                         AddRect(res.Videos, new Rect(r));
                 }
 
@@ -233,17 +264,28 @@ public class ReelsAccessibilityService : AccessibilityService
             }
         }
 
+        // auf den sichtbaren Feed zuschneiden, damit nichts über Kopfzeile/Navigation hängt
+        var clip = res.List.Height() > _screenH * 0.3f ? res.List : new Rect(0, 0, _screenW, _screenH);
+        for (int i = res.Videos.Count - 1; i >= 0; i--)
+        {
+            var v = new Rect(res.Videos[i]);
+            if (!v.Intersect(clip) || v.Height() < _screenH * 0.06f) res.Videos.RemoveAt(i);
+            else res.Videos[i] = v;
+        }
+        // von oben nach unten sortieren, damit jeder Kasten "sein" Video behält (kein Springen)
+        res.Videos.Sort((a, b) => a.Top.CompareTo(b.Top));
+
         WriteScanLog(pkg, res, log);
         return res;
     }
 
-    /// <summary>Verschachtelte Treffer zusammenfassen: nur die äußerste Fläche behalten.</summary>
+    /// <summary>Verschachtelte Treffer zusammenfassen: nur die innere Fläche (das Video selbst) behalten.</summary>
     static void AddRect(List<Rect> list, Rect r)
     {
         for (int i = 0; i < list.Count; i++)
         {
-            if (list[i].Contains(r)) return;
-            if (r.Contains(list[i])) { list[i] = r; return; }
+            if (r.Contains(list[i])) return;               // es gibt schon ein kleineres darin
+            if (list[i].Contains(r)) { list[i] = r; return; } // neues ist kleiner -> ersetzen
         }
         list.Add(r);
     }
@@ -319,16 +361,25 @@ public class OverlayManager
     readonly List<View> _views = new();
     readonly List<bool> _shown = new();
 
+    public bool AnyVisible => _shown.Any(x => x);
+
     public void Init(AccessibilityService svc)
     {
         _svc = svc;
         _wm = svc.GetSystemService(Context.WindowService)!.JavaCast<IWindowManager>();
         for (int i = 0; i < MaxOverlays; i++)
         {
-            _views.Add(CreateView(svc));
+            var v = CreateView(svc);
+            v.Visibility = ViewStates.Gone;
+            _views.Add(v);
             _shown.Add(false);
+            _added.Add(false);
+            _last.Add(new Rect());
         }
     }
+
+    readonly List<bool> _added = new();
+    readonly List<Rect> _last = new();
 
     static View CreateView(Context c)
     {
@@ -341,10 +392,8 @@ public class OverlayManager
 
         var title = Hud.Centered(Hud.Text(c, "⛔ REEL GESPERRT", 18, Hud.Cyan, Hud.Medium, 0.2f));
         var sub = Hud.Centered(Hud.Text(c, "Tageslimit erreicht · Bilder gehen weiter", 12, Hud.Dim, Hud.Medium, 0.05f));
-        var hint = Hud.Centered(Hud.Text(c, "Freischalten: Reels-Blocker-App öffnen", 11, Hud.Dim, Hud.Light, 0.05f));
         box.AddView(title);
         box.AddView(sub, Hud.Spaced(c, 6));
-        box.AddView(hint, Hud.Spaced(c, 4));
         return box;
     }
 
@@ -361,6 +410,7 @@ public class OverlayManager
             X = r.Left,
             Y = r.Top,
         };
+        lp.WindowAnimations = 0;
         if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
             lp.LayoutInDisplayCutoutMode = LayoutInDisplayCutoutMode.Always;
         return lp;
@@ -375,13 +425,16 @@ public class OverlayManager
             {
                 if (i < rects.Count)
                 {
-                    var lp = Params(rects[i]);
-                    if (_shown[i]) _wm.UpdateViewLayout(_views[i], lp);
-                    else { _wm.AddView(_views[i], lp); _shown[i] = true; }
+                    var r = rects[i];
+                    var lp = Params(r);
+                    if (!_added[i]) { _wm.AddView(_views[i], lp); _added[i] = true; }
+                    else if (!r.Equals(_last[i])) _wm.UpdateViewLayout(_views[i], lp);
+                    _last[i] = new Rect(r);
+                    if (!_shown[i]) { _views[i].Visibility = ViewStates.Visible; _shown[i] = true; }
                 }
                 else if (_shown[i])
                 {
-                    _wm.RemoveView(_views[i]);
+                    _views[i].Visibility = ViewStates.Gone;
                     _shown[i] = false;
                 }
             }
