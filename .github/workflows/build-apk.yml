@@ -1,0 +1,54 @@
+name: APK bauen
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Android-Workload installieren
+        run: dotnet workload install android
+
+      - name: Android-SDK-Teile installieren
+        run: >
+          dotnet build ReelsBlocker/ReelsBlocker.csproj -t:InstallAndroidDependencies
+          -f net9.0-android -p:AndroidSdkDirectory=$ANDROID_HOME -p:AcceptAndroidSDKLicenses=True
+
+      - name: APK bauen
+        run: >
+          dotnet publish ReelsBlocker/ReelsBlocker.csproj -c Release -f net9.0-android
+          -p:AndroidSdkDirectory=$ANDROID_HOME -o out
+
+      - name: APK umbenennen
+        run: cp out/*-Signed.apk ReelsBlocker.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReelsBlocker-APK
+          path: ReelsBlocker.apk
+
+      - name: Als Release "neuester Build" veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest -y --cleanup-tag || true
+          gh release create latest ReelsBlocker.apk \
+            --title "Reels Blocker – neuester Build" \
+            --notes "Automatisch gebaut aus Commit ${GITHUB_SHA::7}. APK aufs Handy laden und installieren."

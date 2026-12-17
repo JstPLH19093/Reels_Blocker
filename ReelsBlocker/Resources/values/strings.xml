@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Reels Blocker</string>
+  <string name="accessibility_description">Erkennt, wann du Reels (Instagram), TikTok oder YouTube Shorts schaust, zählt die Zeit und sperrt nach Ablauf deines Limits. Es werden keine Inhalte gespeichert oder verschickt.</string>
+</resources>
