@@ -3,6 +3,7 @@ using Android.Content;
 using Android.OS;
 using Android.Text;
 using Android.Views;
+using Android.Graphics;
 using Android.Widget;
 
 namespace ReelsBlocker;
@@ -14,61 +15,82 @@ namespace ReelsBlocker;
     ScreenOrientation = Android.Content.PM.ScreenOrientation.Portrait)]
 public class MainActivity : Activity
 {
-    TextView _status = null!;
+    HudRingView _ring = null!;
+    TextView _today = null!;
     TextView _limit = null!;
-    TextView _cursor = null!;
+    TextView _system = null!;
+    Hud.Module _mDienst = null!, _mLimit = null!, _mPin = null!, _mStatus = null!;
     Handler _handler = null!;
     bool _visible;
-    bool _cursorOn;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        Terminal.StyleWindow(this);
+        Hud.StyleWindow(this);
         _handler = new Handler(Looper.MainLooper!);
 
-        var col = Terminal.Column(this);
+        var col = Hud.Column(this, 20);
 
-        col.AddView(Terminal.Text(this,
-            "╔══════════════════════╗\n" +
-            "║   REELS_BLOCKER v1.0  ║\n" +
-            "╚══════════════════════╝", 14, bold: true));
+        col.AddView(Hud.Centered(Hud.Text(this, "INITIALIZING SYSTEM", 10, Hud.Dim, Hud.Medium, 0.45f)));
+        col.AddView(Hud.Centered(Hud.Text(this, "REELS BLOCKER", 26, Color.White, Hud.Light, 0.28f)), Hud.Spaced(this, 6));
+        _system = Hud.Centered(Hud.Text(this, "", 10, Hud.Cyan, Hud.Medium, 0.4f));
+        col.AddView(_system, Hud.Spaced(this, 4));
 
-        col.AddView(Terminal.Text(this, "> system bereit.", 14, Terminal.Dim), Terminal.Spaced(this, 12));
+        _ring = new HudRingView(this) { TopText = "HEUTE FREI" };
+        var ringLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = Hud.Dp(this, 8),
+            LeftMargin = Hud.Dp(this, 18),
+            RightMargin = Hud.Dp(this, 18),
+        };
+        col.AddView(_ring, ringLp);
 
-        _status = Terminal.Text(this, "", 15);
-        col.AddView(_status, Terminal.Spaced(this, 8));
+        _today = Hud.Centered(Hud.Text(this, "", 12, Hud.Dim, Hud.Medium, 0.2f));
+        col.AddView(_today, Hud.Spaced(this, 4));
 
-        _cursor = Terminal.Text(this, "> _", 15);
-        col.AddView(_cursor, Terminal.Spaced(this, 4));
+        // ---- Statusmodule ----
+        var modules = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _mDienst = new Hud.Module(this, "DIENST");
+        _mLimit = new Hud.Module(this, "LIMIT");
+        _mPin = new Hud.Module(this, "PIN");
+        _mStatus = new Hud.Module(this, "STATUS");
+        foreach (var m in new[] { _mDienst, _mLimit, _mPin, _mStatus })
+        {
+            var lp = Hud.Spaced(this, 0, 1);
+            lp.LeftMargin = lp.RightMargin = Hud.Dp(this, 4);
+            modules.AddView(m.View, lp);
+        }
+        col.AddView(modules, Hud.Spaced(this, 18));
 
         // ---- Zeitlimit ----
-        col.AddView(Terminal.Text(this, "> TAGESLIMIT", 14, Terminal.Dim, true), Terminal.Spaced(this, 22));
+        col.AddView(Hud.SectionTitle(this, "Tageslimit"), Hud.Spaced(this, 24));
         var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         row.SetGravity(GravityFlags.CenterVertical);
-        row.AddView(Terminal.Button(this, "−5", () => ChangeLimit(-5)), Terminal.Spaced(this, 0, 1));
-        row.AddView(Terminal.Button(this, "−1", () => ChangeLimit(-1)), Terminal.Spaced(this, 0, 1));
-        _limit = Terminal.Text(this, "", 18, bold: true);
-        _limit.Gravity = GravityFlags.Center;
-        row.AddView(_limit, Terminal.Spaced(this, 0, 1.4f));
-        row.AddView(Terminal.Button(this, "+1", () => ChangeLimit(+1)), Terminal.Spaced(this, 0, 1));
-        row.AddView(Terminal.Button(this, "+5", () => ChangeLimit(+5)), Terminal.Spaced(this, 0, 1));
-        col.AddView(row, Terminal.Spaced(this, 6));
-        col.AddView(Terminal.Text(this, "  verkürzen: frei · verlängern: PIN nötig", 12, Terminal.Dim));
+        void Add(View v, float weight)
+        {
+            var lp = Hud.Spaced(this, 0, weight);
+            lp.LeftMargin = lp.RightMargin = Hud.Dp(this, 3);
+            row.AddView(v, lp);
+        }
+        Add(Hud.Button(this, "−5", () => ChangeLimit(-5)), 1);
+        Add(Hud.Button(this, "−1", () => ChangeLimit(-1)), 1);
+        _limit = Hud.Centered(Hud.Text(this, "", 20, Color.White, Hud.Light, 0.05f));
+        Add(_limit, 1.5f);
+        Add(Hud.Button(this, "+1", () => ChangeLimit(+1)), 1);
+        Add(Hud.Button(this, "+5", () => ChangeLimit(+5)), 1);
+        col.AddView(row, Hud.Spaced(this, 10));
+        col.AddView(Hud.Centered(Hud.Text(this, "verkürzen frei · verlängern nur mit PIN", 11, Hud.Dim, Hud.Medium, 0.05f)), Hud.Spaced(this, 6));
 
         // ---- Aktionen ----
-        col.AddView(Terminal.Text(this, "> AKTIONEN", 14, Terminal.Dim, true), Terminal.Spaced(this, 22));
-        col.AddView(Terminal.Button(this, "DIENST AKTIVIEREN", OpenAccessibilitySettings), Terminal.Spaced(this, 6));
-        col.AddView(Terminal.Button(this, "PIN ÄNDERN", ChangePin), Terminal.Spaced(this, 8));
-        col.AddView(Terminal.Button(this, "SCAN-LOG", ShowScanLog, Terminal.Dim), Terminal.Spaced(this, 8));
+        col.AddView(Hud.SectionTitle(this, "Steuerung"), Hud.Spaced(this, 24));
+        col.AddView(Hud.Button(this, "Dienst aktivieren", OpenAccessibilitySettings), Hud.Spaced(this, 10));
+        col.AddView(Hud.Button(this, "PIN ändern", ChangePin), Hud.Spaced(this, 10));
+        col.AddView(Hud.Button(this, "Scan-Log", ShowScanLog, Hud.Dim), Hud.Spaced(this, 10));
 
-        col.AddView(Terminal.Text(this,
-            "\n> überwacht: instagram reels · tiktok · youtube shorts\n" +
-            "> limit erreicht -> app wird geschlossen\n" +
-            "> richtige PIN -> frei bis mitternacht", 12, Terminal.Dim), Terminal.Spaced(this, 18));
+        col.AddView(Hud.Centered(Hud.Text(this,
+            "ÜBERWACHT: INSTAGRAM REELS · TIKTOK · YOUTUBE SHORTS", 9.5f, Hud.Dim, Hud.Medium, 0.15f)), Hud.Spaced(this, 22));
 
-        var scroll = new ScrollView(this) { FillViewport = true };
-        scroll.SetBackgroundColor(Terminal.Bg);
+        var scroll = new ScrollView(this) { FillViewport = true, Background = Hud.Background() };
         scroll.AddView(col);
         SetContentView(scroll);
 
@@ -95,25 +117,28 @@ public class MainActivity : Activity
         bool enabled = ReelsAccessibilityService.IsEnabled(this);
         int used = BlockerState.UsedSeconds;
         int limit = BlockerState.LimitMinutes * 60;
+        bool unlocked = BlockerState.UnlockedToday;
+        bool locked = BlockerState.IsLocked;
 
-        string state = BlockerState.UnlockedToday ? "FREIGESCHALTET (heute)"
-                     : BlockerState.IsLocked ? "GESPERRT"
-                     : "AKTIV";
+        _ring.Used = limit == 0 ? 1 : (float)used / limit;
+        _ring.CenterText = unlocked ? "FREI" : BlockerState.Format(BlockerState.RemainingSeconds);
+        _ring.SubText = unlocked ? "BIS MITTERNACHT" : locked ? "GESPERRT" : "VERBLEIBEND";
+        _ring.TopText = enabled ? "REELS-ZEIT" : "DIENST AUS";
+        _ring.Accent = !enabled ? Hud.Red : locked ? Hud.Amber : unlocked ? Hud.Ok : Hud.Cyan;
 
-        _status.Text =
-            $"> dienst:   {(enabled ? "AN" : "AUS  <- bitte aktivieren")}\n" +
-            $"> status:   {state}\n" +
-            $"> heute:    {BlockerState.Format(used)} / {BlockerState.Format(limit)}\n" +
-            $"> rest:     {BlockerState.Format(BlockerState.RemainingSeconds)}\n" +
-            $"  {Terminal.Bar(limit == 0 ? 1 : (double)used / limit)}";
-        _status.SetTextColor(!enabled ? Terminal.Red
-                           : BlockerState.IsLocked ? Terminal.Amber
-                           : Terminal.Green);
+        int pct = limit == 0 ? 100 : Math.Min(100, used * 100 / limit);
+        _today.Text = $"HEUTE {BlockerState.Format(used)} / {BlockerState.Format(limit)}  ·  {pct}%";
+
+        _system.Text = enabled ? "● SYSTEM ONLINE" : "● SYSTEM OFFLINE – DIENST AKTIVIEREN";
+        _system.SetTextColor(enabled ? Hud.Ok : Hud.Red);
+
+        _mDienst.Set(enabled ? "AN" : "AUS", enabled ? Hud.Ok : Hud.Red);
+        _mLimit.Set($"{BlockerState.LimitMinutes} MIN", Hud.Cyan);
+        _mPin.Set(BlockerState.HasPin ? "GESETZT" : "FEHLT", BlockerState.HasPin ? Hud.Ok : Hud.Red);
+        _mStatus.Set(unlocked ? "FREI" : locked ? "SPERRE" : "AKTIV",
+                     unlocked ? Hud.Ok : locked ? Hud.Amber : Hud.Cyan);
 
         _limit.Text = $"{BlockerState.LimitMinutes} min";
-
-        _cursorOn = !_cursorOn;
-        _cursor.Text = _cursorOn ? "> _" : ">  ";
 
         _handler.PostDelayed(Refresh, 1000);
     }
@@ -131,7 +156,7 @@ public class MainActivity : Activity
             return;
         }
 
-        AskPin("> PIN für längeres Limit", pin =>
+        AskPin("PIN für längeres Limit", pin =>
         {
             if (BlockerState.CheckPin(pin))
             {
@@ -145,10 +170,10 @@ public class MainActivity : Activity
     // ---------------- PIN ----------------
     void SetupFirstPin()
     {
-        AskPin("> neue 6-stellige PIN festlegen", first =>
+        AskPin("Neue 6-stellige PIN festlegen", first =>
         {
             if (!BlockerState.IsValidPinFormat(first)) { Toast("PIN muss 6 Ziffern haben"); SetupFirstPin(); return; }
-            AskPin("> PIN wiederholen", second =>
+            AskPin("PIN wiederholen", second =>
             {
                 if (first != second) { Toast("PINs stimmen nicht überein"); SetupFirstPin(); return; }
                 BlockerState.SetPin(first);
@@ -160,13 +185,13 @@ public class MainActivity : Activity
     void ChangePin()
     {
         if (!BlockerState.HasPin) { SetupFirstPin(); return; }
-        AskPin("> aktuelle PIN", old =>
+        AskPin("Aktuelle PIN", old =>
         {
             if (!BlockerState.CheckPin(old)) { Toast("ZUGRIFF VERWEIGERT"); return; }
-            AskPin("> neue 6-stellige PIN", first =>
+            AskPin("Neue 6-stellige PIN", first =>
             {
                 if (!BlockerState.IsValidPinFormat(first)) { Toast("PIN muss 6 Ziffern haben"); return; }
-                AskPin("> PIN wiederholen", second =>
+                AskPin("PIN wiederholen", second =>
                 {
                     if (first != second) { Toast("PINs stimmen nicht überein"); return; }
                     BlockerState.SetPin(first);
@@ -185,14 +210,14 @@ public class MainActivity : Activity
             TextSize = 26,
         };
         input.SetFilters(new IInputFilter[] { new InputFilterLengthFilter(6) });
-        input.SetTextColor(Terminal.Green);
-        input.SetTypeface(Android.Graphics.Typeface.Monospace, Android.Graphics.TypefaceStyle.Bold);
+        input.SetTextColor(Hud.Cyan);
+        input.Typeface = Hud.Light;
         input.LetterSpacing = 0.4f;
 
-        var box = Terminal.Column(this, 16);
+        var box = Hud.Column(this, 16);
         box.AddView(input);
 
-        var dialog = new AlertDialog.Builder(this, Android.Resource.Style.ThemeDeviceDefaultDialogAlert)
+        var dialog = new AlertDialog.Builder(this, Android.Resource.Style.ThemeMaterialDialogAlert)
             .SetTitle(title)!
             .SetView(box)!
             .SetCancelable(cancelable)!
@@ -204,8 +229,8 @@ public class MainActivity : Activity
     // ---------------- Sonstiges ----------------
     void OpenAccessibilitySettings()
     {
-        new AlertDialog.Builder(this, Android.Resource.Style.ThemeDeviceDefaultDialogAlert)
-            .SetTitle("> Dienst aktivieren")!
+        new AlertDialog.Builder(this, Android.Resource.Style.ThemeMaterialDialogAlert)
+            .SetTitle("Dienst aktivieren")!
             .SetMessage(
                 "1. Gleich öffnen sich die Bedienungshilfen.\n" +
                 "2. „Installierte Apps“ → „Reels Blocker“ → einschalten.\n\n" +
@@ -223,15 +248,15 @@ public class MainActivity : Activity
         if (string.IsNullOrWhiteSpace(log))
             log = "noch leer.\nÖffne Instagram oder YouTube, warte 10 Sekunden und schau dann nochmal.";
 
-        var tv = Terminal.Text(this, log, 12);
+        var tv = Hud.Text(this, log, 12);
         tv.SetTextIsSelectable(true);
-        var box = Terminal.Column(this, 16);
+        var box = Hud.Column(this, 16);
         box.AddView(tv);
         var scroll = new ScrollView(this);
         scroll.AddView(box);
 
-        new AlertDialog.Builder(this, Android.Resource.Style.ThemeDeviceDefaultDialogAlert)
-            .SetTitle("> SCAN-LOG")!
+        new AlertDialog.Builder(this, Android.Resource.Style.ThemeMaterialDialogAlert)
+            .SetTitle("Scan-Log")!
             .SetView(scroll)!
             .SetPositiveButton("OK", (_, _) => { })!
             .Show();

@@ -1,13 +1,14 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Graphics;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
 
 namespace ReelsBlocker;
 
-/// <summary>Sperrbildschirm, der erscheint, wenn das Tageslimit aufgebraucht ist.</summary>
+/// <summary>Sperrbildschirm im HUD-Stil, erscheint, wenn das Tageslimit aufgebraucht ist.</summary>
 [Activity(
     Label = "Reels Blocker – gesperrt",
     Theme = "@android:style/Theme.Material.NoActionBar",
@@ -18,6 +19,7 @@ namespace ReelsBlocker;
 public class LockActivity : Activity
 {
     readonly System.Text.StringBuilder _pin = new();
+    HudRingView _ring = null!;
     TextView _dots = null!;
     TextView _message = null!;
     Handler _handler = null!;
@@ -25,26 +27,35 @@ public class LockActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        Terminal.StyleWindow(this);
+        Hud.StyleWindow(this);
         _handler = new Handler(Looper.MainLooper!);
 
-        var col = Terminal.Column(this, 24);
-        col.SetGravity(GravityFlags.CenterHorizontal);
+        var col = Hud.Column(this, 22);
 
-        col.AddView(Terminal.Text(this,
-            "> ZEITLIMIT ERREICHT\n" +
-            $"> heute: {BlockerState.Format(BlockerState.UsedSeconds)} geschaut\n" +
-            "> reels gesperrt bis mitternacht.", 15, Terminal.Amber, true), Terminal.Spaced(this, 24));
+        col.AddView(Hud.Centered(Hud.Text(this, "SECURITY PROTOCOL", 10, Hud.Red, Hud.Medium, 0.45f)));
+        col.AddView(Hud.Centered(Hud.Text(this, "ZEITLIMIT ERREICHT", 20, Color.White, Hud.Light, 0.22f)), Hud.Spaced(this, 6));
 
-        col.AddView(Terminal.Text(this, "> PIN eingeben zum Freischalten:", 14, Terminal.Dim), Terminal.Spaced(this, 28));
+        _ring = new HudRingView(this)
+        {
+            Used = 1f,
+            Accent = Hud.Red,
+            TopText = $"HEUTE {BlockerState.Format(BlockerState.UsedSeconds)}",
+            CenterText = "LOCK",
+            SubText = "PIN EINGEBEN",
+        };
+        var ringLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+            TopMargin = Hud.Dp(this, 6),
+            LeftMargin = Hud.Dp(this, 60),
+            RightMargin = Hud.Dp(this, 60),
+        };
+        col.AddView(_ring, ringLp);
 
-        _dots = Terminal.Text(this, "", 30, bold: true);
-        _dots.Gravity = GravityFlags.Center;
-        col.AddView(_dots, Terminal.Spaced(this, 14));
+        _dots = Hud.Centered(Hud.Text(this, "", 26, Hud.Cyan, Hud.Light, 0.3f));
+        col.AddView(_dots, Hud.Spaced(this, 6));
 
-        _message = Terminal.Text(this, " ", 14, Terminal.Red, true);
-        _message.Gravity = GravityFlags.Center;
-        col.AddView(_message, Terminal.Spaced(this, 6));
+        _message = Hud.Centered(Hud.Text(this, " ", 12, Hud.Red, Hud.Medium, 0.2f));
+        col.AddView(_message, Hud.Spaced(this, 4));
 
         // Ziffernblock
         string[][] keys =
@@ -60,21 +71,21 @@ public class LockActivity : Activity
             foreach (var k in rowKeys)
             {
                 var key = k;
-                var b = Terminal.Button(this, key, () => OnKey(key));
-                b.Text = key;
-                b.TextSize = 22;
-                var lp = Terminal.Spaced(this, 0, 1);
-                lp.Height = Terminal.Dp(this, 64);
-                lp.LeftMargin = lp.RightMargin = Terminal.Dp(this, 5);
+                var b = Hud.Button(this, key, () => OnKey(key), key == "OK" ? Hud.Ok : Hud.Cyan, 20);
+                b.Typeface = Hud.Light;
+                b.Background = Hud.Panel(this, key == "OK" ? Hud.Ok : Hud.Cyan, 18, 30);
+                var lp = Hud.Spaced(this, 0, 1);
+                lp.Height = Hud.Dp(this, 58);
+                lp.LeftMargin = lp.RightMargin = Hud.Dp(this, 6);
                 row.AddView(b, lp);
             }
-            col.AddView(row, Terminal.Spaced(this, 10));
+            col.AddView(row, Hud.Spaced(this, 10));
         }
 
-        col.AddView(Terminal.Button(this, "ZURÜCK ZUM HOMESCREEN", GoHome, Terminal.Dim), Terminal.Spaced(this, 26));
+        col.AddView(Hud.Button(this, "Zurück zum Homescreen", GoHome, Hud.Dim), Hud.Spaced(this, 20));
+        col.AddView(Hud.Centered(Hud.Text(this, "REELS GESPERRT BIS MITTERNACHT", 9.5f, Hud.Dim, Hud.Medium, 0.3f)), Hud.Spaced(this, 12));
 
-        var scroll = new ScrollView(this) { FillViewport = true };
-        scroll.SetBackgroundColor(Terminal.Bg);
+        var scroll = new ScrollView(this) { FillViewport = true, Background = Hud.Background() };
         scroll.AddView(col);
         SetContentView(scroll);
 
@@ -104,14 +115,18 @@ public class LockActivity : Activity
 
     void Submit()
     {
-        if (_pin.Length != 6) { _message.Text = "6 ziffern nötig"; return; }
+        if (_pin.Length != 6) { _message.Text = "6 ZIFFERN NÖTIG"; return; }
 
         if (BlockerState.CheckPin(_pin.ToString()))
         {
             BlockerState.UnlockForToday();
-            _message.SetTextColor(Terminal.Green);
-            _message.Text = "ZUGRIFF GEWÄHRT";
-            _handler.PostDelayed(Finish, 700);
+            _ring.Accent = Hud.Ok;
+            _ring.Used = 0f;
+            _ring.CenterText = "OK";
+            _ring.SubText = "ZUGRIFF GEWÄHRT";
+            _message.SetTextColor(Hud.Ok);
+            _message.Text = "FREI BIS MITTERNACHT";
+            _handler.PostDelayed(Finish, 1200);
             return;
         }
 
@@ -132,15 +147,15 @@ public class LockActivity : Activity
     void ShowLockout()
     {
         if (!IsInLockout(out long s)) { _message.Text = " "; return; }
-        _message.SetTextColor(Terminal.Red);
-        _message.Text = $"zu viele versuche – warte {s}s";
+        _message.SetTextColor(Hud.Red);
+        _message.Text = $"ZU VIELE VERSUCHE – WARTE {s}s";
         _handler.PostDelayed(ShowLockout, 1000);
     }
 
     void UpdateDots()
     {
         var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < 6; i++) sb.Append(i < _pin.Length ? "● " : "_ ");
+        for (int i = 0; i < 6; i++) sb.Append(i < _pin.Length ? "◉ " : "○ ");
         _dots.Text = sb.ToString().TrimEnd();
     }
 

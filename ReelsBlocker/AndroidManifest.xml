@@ -3,6 +3,8 @@
   <!-- Activities und der Accessibility-Dienst werden über C#-Attribute eingetragen -->
   <application
       android:label="Reels Blocker"
+      android:icon="@mipmap/appicon"
+      android:roundIcon="@mipmap/appicon_round"
       android:allowBackup="false"
       android:supportsRtl="true" />
 </manifest>
