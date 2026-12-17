@@ -83,7 +83,7 @@ public class LockActivity : Activity
         }
 
         col.AddView(Hud.Button(this, "Zurück zum Homescreen", GoHome, Hud.Dim), Hud.Spaced(this, 20));
-        col.AddView(Hud.Centered(Hud.Text(this, "REELS GESPERRT BIS MITTERNACHT", 9.5f, Hud.Dim, Hud.Medium, 0.3f)), Hud.Spaced(this, 12));
+        col.AddView(Hud.Centered(Hud.Text(this, "REELS + VIDEOS GESPERRT · BILDER GEHEN WEITER", 9.5f, Hud.Dim, Hud.Medium, 0.3f)), Hud.Spaced(this, 12));
 
         var scroll = new ScrollView(this) { FillViewport = true, Background = Hud.Background() };
         scroll.AddView(col);

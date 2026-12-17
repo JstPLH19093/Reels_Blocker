@@ -1,14 +1,24 @@
 using Android.AccessibilityServices;
 using Android.App;
 using Android.Content;
+using Android.Graphics;
 using Android.OS;
+using Android.Runtime;
+using Android.Views;
 using Android.Views.Accessibility;
+using Android.Widget;
 
 namespace ReelsBlocker;
 
 /// <summary>
-/// Läuft im Hintergrund, schaut jede Sekunde nach, ob gerade Reels / TikTok / Shorts offen sind,
-/// zählt die Zeit und sperrt nach Ablauf des Limits.
+/// Läuft im Hintergrund und erkennt Kurzvideos:
+///  - Instagram: Reels-Tab/Vollbild-Reels UND Videos/Reels im normalen Feed (Bilder zählen nicht)
+///  - YouTube: Shorts
+///  - TikTok: ganze App
+/// Die Zeit zählt nur, solange ein Video zu sehen ist. Ist das Limit aufgebraucht:
+///  - Instagram-Feed: Videos werden mit einem Sperr-Kasten überdeckt, Bilder bleiben sichtbar
+///  - Instagram-Reels / YouTube-Shorts: man wird sofort zurückgeschickt
+///  - TikTok: App wird geschlossen, PIN-Sperrbildschirm erscheint
 /// </summary>
 [Service(
     Name = "de.justin.reelsblocker.ReelsAccessibilityService",
@@ -19,29 +29,38 @@ namespace ReelsBlocker;
 [MetaData("android.accessibilityservice", Resource = "@xml/reels_accessibility_config")]
 public class ReelsAccessibilityService : AccessibilityService
 {
-    // ------------------------------------------------------------------
-    // Welche Apps beobachtet werden
-    // ------------------------------------------------------------------
     const string Instagram = "com.instagram.android";
     const string YouTube = "com.google.android.youtube";
 
-    // TikTok besteht praktisch nur aus Kurzvideos -> die ganze App zählt
     static readonly HashSet<string> FullAppPackages = new()
     {
         "com.zhiliaoapp.musically",   // TikTok
         "com.ss.android.ugc.trill",   // TikTok (andere Region)
     };
 
-    // View-IDs, an denen der Reels-/Shorts-Player erkannt wird.
-    // Falls Instagram/YouTube etwas ändern: in der App unter [ SCAN-LOG ] nachsehen und hier ergänzen.
-    static readonly string[] InstagramMarkers =
+    // Vollbild-Reels (Reels-Tab oder angetipptes Reel)
+    static readonly string[] InstagramReelsViewer =
     {
         "clips_viewer_view_pager",
         "clips_viewer_container",
-        "clips_video_container",
         "clips_ufi_component",
         "clips_author_info",
     };
+
+    // Videos im normalen Feed. Treffer, wenn die View-ID eines dieser Wörter ENTHÄLT.
+    static readonly string[] InstagramFeedVideo =
+    {
+        "video_container",
+        "carousel_video_media_group",
+        "clips_video_container",
+        "clips_media",
+        "video_view",
+        "row_feed_video",
+        "media_video",
+    };
+
+    // Diese IDs enthalten zwar "video"/"clips", sind aber keine Videos (Tabs, Kamera, Anrufe)
+    static readonly string[] IgnoreIds = { "tab", "call", "camera", "creation", "button", "icon", "badge" };
 
     static readonly string[] YouTubeMarkers =
     {
@@ -51,12 +70,13 @@ public class ReelsAccessibilityService : AccessibilityService
         "shorts_player",
     };
 
-    const int MaxNodes = 1500;
+    const int MaxNodes = 2000;
 
     Handler? _handler;
     bool _running;
-    long _lastBlockMs;
-    long _lastLogMs;
+    long _lastBlockMs, _lastLogMs, _lastOverlayMs, _lastToastMs;
+    readonly OverlayManager _overlays = new();
+    int _screenW = 1080, _screenH = 2340;
 
     public static bool IsRunning { get; private set; }
 
@@ -65,13 +85,23 @@ public class ReelsAccessibilityService : AccessibilityService
         base.OnServiceConnected();
         IsRunning = true;
         _running = true;
+        var dm = Resources!.DisplayMetrics!;
+        _screenW = dm.WidthPixels;
+        _screenH = dm.HeightPixels;
+        _overlays.Init(this);
         _handler = new Handler(Looper.MainLooper!);
         _handler.PostDelayed(Tick, 1000);
     }
 
     public override void OnAccessibilityEvent(AccessibilityEvent? e)
     {
-        // Die eigentliche Arbeit macht Tick() – so wird auch erkannt, wenn man in Reels nur scrollt.
+        // Beim Scrollen im Instagram-Feed die Sperr-Kästen schnell nachführen
+        if (e == null || e.PackageName?.ToString() != Instagram) return;
+        if (!BlockerState.IsLocked) return;
+        long now = SystemClock.UptimeMillis();
+        if (now - _lastOverlayMs < 60) return;
+        _lastOverlayMs = now;
+        try { Check(countTime: false); } catch { }
     }
 
     public override void OnInterrupt() { }
@@ -80,81 +110,120 @@ public class ReelsAccessibilityService : AccessibilityService
     {
         _running = false;
         IsRunning = false;
+        _overlays.HideAll();
         base.OnDestroy();
     }
 
     void Tick()
     {
         if (!_running) return;
-        try
-        {
-            Check();
-        }
-        catch (Exception ex)
-        {
-            Android.Util.Log.Warn("ReelsBlocker", ex.ToString());
-        }
+        try { Check(countTime: true); }
+        catch (Exception ex) { Android.Util.Log.Warn("ReelsBlocker", ex.ToString()); }
         _handler?.PostDelayed(Tick, 1000);
     }
 
-    void Check()
+    void Check(bool countTime)
     {
         var root = RootInActiveWindow;
-        if (root == null) return;
+        string pkg = root?.PackageName?.ToString() ?? "";
+        if (root == null || pkg == PackageName) { _overlays.HideAll(); return; }
 
-        string pkg = root.PackageName?.ToString() ?? "";
-        if (pkg == PackageName) return; // eigene App ignorieren
+        bool locked = BlockerState.IsLocked;
 
-        bool inShortVideo;
+        // ---------- TikTok ----------
         if (FullAppPackages.Contains(pkg))
-            inShortVideo = true;
-        else if (pkg == Instagram)
-            inShortVideo = ContainsMarker(root, InstagramMarkers, pkg);
-        else if (pkg == YouTube)
-            inShortVideo = ContainsMarker(root, YouTubeMarkers, pkg);
-        else
-            return;
-
-        if (!inShortVideo) return;
-
-        if (BlockerState.UnlockedToday) return;
-
-        if (BlockerState.RemainingSeconds > 0)
         {
-            BlockerState.AddSeconds(1);
-            if (BlockerState.RemainingSeconds > 0) return;
+            _overlays.HideAll();
+            if (countTime) Count();
+            if (BlockerState.IsLocked) CloseAppAndShowLock();
+            return;
         }
 
-        Block();
+        // ---------- YouTube Shorts ----------
+        if (pkg == YouTube)
+        {
+            _overlays.HideAll();
+            var yt = Scan(root, pkg, YouTubeMarkers, null);
+            if (!yt.FullscreenViewer) return;
+            if (countTime) Count();
+            if (BlockerState.IsLocked) LeaveViewer("Shorts gesperrt");
+            return;
+        }
+
+        // ---------- Instagram ----------
+        if (pkg == Instagram)
+        {
+            var ig = Scan(root, pkg, InstagramReelsViewer, InstagramFeedVideo);
+            bool anyVideo = ig.FullscreenViewer || ig.Videos.Count > 0;
+
+            if (countTime && anyVideo) Count();
+            locked = BlockerState.IsLocked;
+
+            if (!locked) { _overlays.HideAll(); return; }
+
+            if (ig.FullscreenViewer)
+            {
+                _overlays.HideAll();
+                LeaveViewer("Reels gesperrt – Bilder gehen weiter");
+                return;
+            }
+            _overlays.Show(ig.Videos);
+            return;
+        }
+
+        _overlays.HideAll();
     }
 
-    /// <summary>Sucht im Bildschirminhalt nach einer der Reels-View-IDs.</summary>
-    bool ContainsMarker(AccessibilityNodeInfo root, string[] markers, string pkg)
+    void Count()
     {
+        if (BlockerState.UnlockedToday || BlockerState.RemainingSeconds <= 0) return;
+        BlockerState.AddSeconds(1);
+    }
+
+    // ------------------------------------------------------------------
+    // Bildschirm durchsuchen
+    // ------------------------------------------------------------------
+    sealed class ScanResult
+    {
+        public bool FullscreenViewer;
+        public readonly List<Rect> Videos = new();
+    }
+
+    ScanResult Scan(AccessibilityNodeInfo root, string pkg, string[] viewerMarkers, string[]? videoMarkers)
+    {
+        var res = new ScanResult();
         var queue = new Queue<AccessibilityNodeInfo>();
         queue.Enqueue(root);
         int visited = 0;
-        bool found = false;
-        var seenIds = new HashSet<string>();
+        var log = new List<string>();
+        var r = new Rect();
 
         while (queue.Count > 0 && visited < MaxNodes)
         {
             var node = queue.Dequeue();
             visited++;
 
-            var id = node.ViewIdResourceName;
-            if (!string.IsNullOrEmpty(id))
+            string id = ShortId(node.ViewIdResourceName);
+            if (id.Length > 0)
             {
-                seenIds.Add(id);
-                foreach (var m in markers)
+                if (viewerMarkers.Any(m => id == m)) res.FullscreenViewer = true;
+
+                if (videoMarkers != null && node.VisibleToUser
+                    && videoMarkers.Any(m => id.Contains(m))
+                    && !IgnoreIds.Any(x => id.Contains(x)))
                 {
-                    if (id.EndsWith("/" + m, StringComparison.Ordinal) || id.EndsWith(":id/" + m, StringComparison.Ordinal))
-                    {
-                        found = true;
-                        break;
-                    }
+                    node.GetBoundsInScreen(r);
+                    // nur große Flächen zählen (das eigentliche Video, nicht kleine Symbole)
+                    if (r.Width() > _screenW * 0.5f && r.Height() > _screenH * 0.12f)
+                        AddRect(res.Videos, new Rect(r));
                 }
-                if (found) break;
+
+                if (log.Count < 40 && (id.Contains("video") || id.Contains("clip") || id.Contains("reel")
+                                       || id.Contains("media") || id.Contains("short")))
+                {
+                    node.GetBoundsInScreen(r);
+                    log.Add($"  {id} [{r.Width()}x{r.Height()}]");
+                }
             }
 
             for (int i = 0; i < node.ChildCount; i++)
@@ -164,34 +233,61 @@ public class ReelsAccessibilityService : AccessibilityService
             }
         }
 
-        WriteScanLog(pkg, seenIds, found);
-        return found;
+        WriteScanLog(pkg, res, log);
+        return res;
     }
 
-    /// <summary>Merkt sich alle 10 s die interessanten View-IDs, damit man die Erkennung anpassen kann.</summary>
-    void WriteScanLog(string pkg, HashSet<string> ids, bool found)
+    /// <summary>Verschachtelte Treffer zusammenfassen: nur die äußerste Fläche behalten.</summary>
+    static void AddRect(List<Rect> list, Rect r)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Contains(r)) return;
+            if (r.Contains(list[i])) { list[i] = r; return; }
+        }
+        list.Add(r);
+    }
+
+    static string ShortId(string? full)
+    {
+        if (string.IsNullOrEmpty(full)) return "";
+        int i = full.IndexOf(":id/", StringComparison.Ordinal);
+        return i >= 0 ? full[(i + 4)..] : full;
+    }
+
+    void WriteScanLog(string pkg, ScanResult res, List<string> ids)
     {
         long now = Java.Lang.JavaSystem.CurrentTimeMillis();
-        if (now - _lastLogMs < 10_000) return;
+        if (now - _lastLogMs < 5_000) return;
         _lastLogMs = now;
-
-        var interesting = ids
-            .Select(i => i.Contains(":id/") ? i[(i.IndexOf(":id/", StringComparison.Ordinal) + 4)..] : i)
-            .Where(i => i.Contains("clip") || i.Contains("reel") || i.Contains("short"))
-            .Distinct()
-            .Take(25);
 
         BlockerState.ScanLog =
             $"[{DateTime.Now:HH:mm:ss}] {pkg}\n" +
-            $"reels erkannt: {(found ? "JA" : "nein")}\n" +
-            string.Join("\n", interesting.Select(i => "  " + i));
+            $"vollbild-reels: {(res.FullscreenViewer ? "JA" : "nein")}\n" +
+            $"videos im feed: {res.Videos.Count}\n" +
+            string.Join("\n", ids.Distinct());
     }
 
-    /// <summary>Limit erreicht: App verlassen und PIN-Sperre anzeigen.</summary>
-    void Block()
+    // ------------------------------------------------------------------
+    // Sperren
+    // ------------------------------------------------------------------
+    void LeaveViewer(string message)
     {
-        long now = Java.Lang.JavaSystem.CurrentTimeMillis();
-        if (now - _lastBlockMs < 1500) return; // nicht mehrfach pro Sekunde auslösen
+        long now = SystemClock.UptimeMillis();
+        if (now - _lastBlockMs < 800) return;
+        _lastBlockMs = now;
+        PerformGlobalAction(GlobalAction.Back);
+        if (now - _lastToastMs > 4000)
+        {
+            _lastToastMs = now;
+            Toast.MakeText(this, "⛔ " + message, ToastLength.Short)!.Show();
+        }
+    }
+
+    void CloseAppAndShowLock()
+    {
+        long now = SystemClock.UptimeMillis();
+        if (now - _lastBlockMs < 1500) return;
         _lastBlockMs = now;
 
         PerformGlobalAction(GlobalAction.Back);
@@ -209,4 +305,92 @@ public class ReelsAccessibilityService : AccessibilityService
             ctx.ContentResolver, Android.Provider.Settings.Secure.EnabledAccessibilityServices);
         return enabled != null && enabled.Contains(ctx.PackageName + "/", StringComparison.OrdinalIgnoreCase);
     }
+}
+
+/// <summary>
+/// Legt schwarze „REEL GESPERRT“-Kästen über Videos im Instagram-Feed.
+/// Die Kästen lassen Berührungen durch, man kann also normal weiterscrollen.
+/// </summary>
+public class OverlayManager
+{
+    const int MaxOverlays = 3;
+    AccessibilityService? _svc;
+    IWindowManager? _wm;
+    readonly List<View> _views = new();
+    readonly List<bool> _shown = new();
+
+    public void Init(AccessibilityService svc)
+    {
+        _svc = svc;
+        _wm = svc.GetSystemService(Context.WindowService)!.JavaCast<IWindowManager>();
+        for (int i = 0; i < MaxOverlays; i++)
+        {
+            _views.Add(CreateView(svc));
+            _shown.Add(false);
+        }
+    }
+
+    static View CreateView(Context c)
+    {
+        var box = new LinearLayout(c) { Orientation = Orientation.Vertical };
+        box.SetGravity(GravityFlags.Center);
+        var bg = new Android.Graphics.Drawables.GradientDrawable();
+        bg.SetColor(Color.Argb(250, 3, 8, 18));
+        bg.SetStroke(Hud.Dp(c, 2), Hud.Cyan);
+        box.Background = bg;
+
+        var title = Hud.Centered(Hud.Text(c, "⛔ REEL GESPERRT", 18, Hud.Cyan, Hud.Medium, 0.2f));
+        var sub = Hud.Centered(Hud.Text(c, "Tageslimit erreicht · Bilder gehen weiter", 12, Hud.Dim, Hud.Medium, 0.05f));
+        var hint = Hud.Centered(Hud.Text(c, "Freischalten: Reels-Blocker-App öffnen", 11, Hud.Dim, Hud.Light, 0.05f));
+        box.AddView(title);
+        box.AddView(sub, Hud.Spaced(c, 6));
+        box.AddView(hint, Hud.Spaced(c, 4));
+        return box;
+    }
+
+    WindowManagerLayoutParams Params(Rect r)
+    {
+        var lp = new WindowManagerLayoutParams(
+            r.Width(), r.Height(),
+            WindowManagerTypes.AccessibilityOverlay,
+            WindowManagerFlags.NotFocusable | WindowManagerFlags.NotTouchable
+                | WindowManagerFlags.LayoutInScreen | WindowManagerFlags.LayoutNoLimits,
+            Format.Translucent)
+        {
+            Gravity = GravityFlags.Top | GravityFlags.Left,
+            X = r.Left,
+            Y = r.Top,
+        };
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
+            lp.LayoutInDisplayCutoutMode = LayoutInDisplayCutoutMode.Always;
+        return lp;
+    }
+
+    public void Show(List<Rect> rects)
+    {
+        if (_wm == null) return;
+        for (int i = 0; i < MaxOverlays; i++)
+        {
+            try
+            {
+                if (i < rects.Count)
+                {
+                    var lp = Params(rects[i]);
+                    if (_shown[i]) _wm.UpdateViewLayout(_views[i], lp);
+                    else { _wm.AddView(_views[i], lp); _shown[i] = true; }
+                }
+                else if (_shown[i])
+                {
+                    _wm.RemoveView(_views[i]);
+                    _shown[i] = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Android.Util.Log.Warn("ReelsBlocker", "Overlay: " + ex.Message);
+            }
+        }
+    }
+
+    public void HideAll() => Show(new List<Rect>());
 }

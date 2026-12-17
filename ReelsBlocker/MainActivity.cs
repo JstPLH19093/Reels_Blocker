@@ -16,6 +16,7 @@ namespace ReelsBlocker;
 public class MainActivity : Activity
 {
     HudRingView _ring = null!;
+    Button _unlock = null!;
     TextView _today = null!;
     TextView _limit = null!;
     TextView _system = null!;
@@ -83,12 +84,15 @@ public class MainActivity : Activity
 
         // ---- Aktionen ----
         col.AddView(Hud.SectionTitle(this, "Steuerung"), Hud.Spaced(this, 24));
+        _unlock = Hud.Button(this, "Mit PIN freischalten", () =>
+            StartActivity(new Intent(this, typeof(LockActivity))), Hud.Amber);
+        col.AddView(_unlock, Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "Dienst aktivieren", OpenAccessibilitySettings), Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "PIN ändern", ChangePin), Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "Scan-Log", ShowScanLog, Hud.Dim), Hud.Spaced(this, 10));
 
         col.AddView(Hud.Centered(Hud.Text(this,
-            "ÜBERWACHT: INSTAGRAM REELS · TIKTOK · YOUTUBE SHORTS", 9.5f, Hud.Dim, Hud.Medium, 0.15f)), Hud.Spaced(this, 22));
+            "ZÄHLT: REELS + FEED-VIDEOS · TIKTOK · SHORTS\nBILDER ZÄHLEN NICHT", 9.5f, Hud.Dim, Hud.Medium, 0.15f)), Hud.Spaced(this, 22));
 
         var scroll = new ScrollView(this) { FillViewport = true, Background = Hud.Background() };
         scroll.AddView(col);
@@ -139,6 +143,7 @@ public class MainActivity : Activity
                      unlocked ? Hud.Ok : locked ? Hud.Amber : Hud.Cyan);
 
         _limit.Text = $"{BlockerState.LimitMinutes} min";
+        _unlock.Visibility = locked ? ViewStates.Visible : ViewStates.Gone;
 
         _handler.PostDelayed(Refresh, 1000);
     }
