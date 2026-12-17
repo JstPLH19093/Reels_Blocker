@@ -16,7 +16,9 @@ namespace ReelsBlocker;
 public class MainActivity : Activity
 {
     HudRingView _ring = null!;
-    Button _unlock = null!;
+    Button _unlock = null!, _relock = null!;
+    Button _modePhotos = null!, _modeClose = null!, _bonusRemove = null!;
+    TextView _bonus = null!;
     TextView _today = null!;
     TextView _limit = null!;
     TextView _system = null!;
@@ -82,11 +84,49 @@ public class MainActivity : Activity
         col.AddView(row, Hud.Spaced(this, 10));
         col.AddView(Hud.Centered(Hud.Text(this, "verkürzen frei · verlängern nur mit PIN", 11, Hud.Dim, Hud.Medium, 0.05f)), Hud.Spaced(this, 6));
 
+        // ---- Bonuszeit ----
+        col.AddView(Hud.SectionTitle(this, "Bonuszeit heute"), Hud.Spaced(this, 24));
+        var brow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        foreach (var m in new[] { 5, 15, 30 })
+        {
+            int mins = m;
+            var lp = Hud.Spaced(this, 0, 1);
+            lp.LeftMargin = lp.RightMargin = Hud.Dp(this, 3);
+            brow.AddView(Hud.Button(this, $"+{mins} min", () => AddBonus(mins)), lp);
+        }
+        col.AddView(brow, Hud.Spaced(this, 10));
+        _bonus = Hud.Centered(Hud.Text(this, "", 12, Hud.Dim, Hud.Medium, 0.1f));
+        col.AddView(_bonus, Hud.Spaced(this, 8));
+        _bonusRemove = Hud.Button(this, "Bonuszeit entfernen", RemoveBonus, Hud.Amber);
+        col.AddView(_bonusRemove, Hud.Spaced(this, 8));
+
+        // ---- Modus ----
+        col.AddView(Hud.SectionTitle(this, "Wenn Limit erreicht"), Hud.Spaced(this, 24));
+        var mrow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _modePhotos = Hud.Button(this, "Nur Bilder", () => SetMode(BlockerState.Mode.PhotosOnly));
+        _modeClose = Hud.Button(this, "App schließen", () => SetMode(BlockerState.Mode.CloseApp));
+        foreach (var b in new[] { _modePhotos, _modeClose })
+        {
+            var lp = Hud.Spaced(this, 0, 1);
+            lp.LeftMargin = lp.RightMargin = Hud.Dp(this, 3);
+            mrow.AddView(b, lp);
+        }
+        col.AddView(mrow, Hud.Spaced(this, 10));
+        col.AddView(Hud.Centered(Hud.Text(this,
+            "Nur Bilder: Videos werden überdeckt, Bilder bleiben\nApp schließen: Instagram/Shorts werden ganz zugemacht",
+            11, Hud.Dim, Hud.Medium, 0.03f)), Hud.Spaced(this, 6));
+
         // ---- Aktionen ----
         col.AddView(Hud.SectionTitle(this, "Steuerung"), Hud.Spaced(this, 24));
         _unlock = Hud.Button(this, "Mit PIN freischalten", () =>
             StartActivity(new Intent(this, typeof(LockActivity))), Hud.Amber);
         col.AddView(_unlock, Hud.Spaced(this, 10));
+        _relock = Hud.Button(this, "Freischaltung aufheben", () =>
+        {
+            BlockerState.RelockToday();
+            Toast("Limit gilt wieder");
+        }, Hud.Amber);
+        col.AddView(_relock, Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "Dienst aktivieren", OpenAccessibilitySettings), Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "PIN ändern", ChangePin), Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "Scan-Log", ShowScanLog, Hud.Dim), Hud.Spaced(this, 10));
@@ -120,7 +160,7 @@ public class MainActivity : Activity
 
         bool enabled = ReelsAccessibilityService.IsEnabled(this);
         int used = BlockerState.UsedSeconds;
-        int limit = BlockerState.LimitMinutes * 60;
+        int limit = BlockerState.TotalLimitSeconds;
         bool unlocked = BlockerState.UnlockedToday;
         bool locked = BlockerState.IsLocked;
 
@@ -137,13 +177,22 @@ public class MainActivity : Activity
         _system.SetTextColor(enabled ? Hud.Ok : Hud.Red);
 
         _mDienst.Set(enabled ? "AN" : "AUS", enabled ? Hud.Ok : Hud.Red);
-        _mLimit.Set($"{BlockerState.LimitMinutes} MIN", Hud.Cyan);
+        int bonus = BlockerState.BonusMinutes;
+        _mLimit.Set(bonus > 0 ? $"{BlockerState.LimitMinutes}+{bonus}" : $"{BlockerState.LimitMinutes} MIN", Hud.Cyan);
+        _bonus.Text = bonus > 0 ? $"HEUTE +{bonus} MIN BONUS" : "KEINE BONUSZEIT";
+        _bonusRemove.Visibility = bonus > 0 ? ViewStates.Visible : ViewStates.Gone;
+        bool photos = BlockerState.BlockMode == BlockerState.Mode.PhotosOnly;
+        _modePhotos.Background = Hud.Panel(this, photos ? Hud.Cyan : Hud.Dim, photos ? 70 : 10);
+        _modePhotos.SetTextColor(photos ? Color.White : Hud.Dim);
+        _modeClose.Background = Hud.Panel(this, !photos ? Hud.Cyan : Hud.Dim, !photos ? 70 : 10);
+        _modeClose.SetTextColor(!photos ? Color.White : Hud.Dim);
         _mPin.Set(BlockerState.HasPin ? "GESETZT" : "FEHLT", BlockerState.HasPin ? Hud.Ok : Hud.Red);
         _mStatus.Set(unlocked ? "FREI" : locked ? "SPERRE" : "AKTIV",
                      unlocked ? Hud.Ok : locked ? Hud.Amber : Hud.Cyan);
 
         _limit.Text = $"{BlockerState.LimitMinutes} min";
         _unlock.Visibility = locked ? ViewStates.Visible : ViewStates.Gone;
+        _relock.Visibility = unlocked ? ViewStates.Visible : ViewStates.Gone;
 
         _handler.PostDelayed(Refresh, 1000);
     }
@@ -168,6 +217,45 @@ public class MainActivity : Activity
                 BlockerState.LimitMinutes = newValue;
                 _limit.Text = $"{newValue} min";
             }
+            else Toast("ZUGRIFF VERWEIGERT");
+        });
+    }
+
+    // ---------------- Bonuszeit ----------------
+    void AddBonus(int minutes)
+    {
+        void Do()
+        {
+            BlockerState.BonusMinutes += minutes;
+            Toast($"+{minutes} Minuten für heute");
+        }
+        if (!BlockerState.HasPin) { Do(); return; }
+        AskPin($"PIN für +{minutes} Minuten", pin =>
+        {
+            if (BlockerState.CheckPin(pin)) Do();
+            else Toast("ZUGRIFF VERWEIGERT");
+        });
+    }
+
+    void RemoveBonus()
+    {
+        BlockerState.BonusMinutes = 0;
+        Toast("Bonuszeit entfernt");
+    }
+
+    // ---------------- Modus ----------------
+    void SetMode(BlockerState.Mode mode)
+    {
+        if (mode == BlockerState.BlockMode) return;
+        // strenger werden geht immer, lockerer nur mit PIN
+        if (mode == BlockerState.Mode.CloseApp || !BlockerState.HasPin)
+        {
+            BlockerState.BlockMode = mode;
+            return;
+        }
+        AskPin("PIN für Modus „Nur Bilder“", pin =>
+        {
+            if (BlockerState.CheckPin(pin)) BlockerState.BlockMode = mode;
             else Toast("ZUGRIFF VERWEIGERT");
         });
     }

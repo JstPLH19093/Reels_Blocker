@@ -19,6 +19,8 @@ public static class BlockerState
     const string KeyScanLog = "scan_log";
     const string KeyFailCount = "fail_count";
     const string KeyLockoutUntil = "lockout_until";
+    const string KeyBonus = "bonus_minutes";
+    const string KeyMode = "block_mode";
 
     public const int MinLimit = 1;
     public const int MaxLimit = 240;
@@ -38,6 +40,7 @@ public static class BlockerState
                 .PutString(KeyDay, Today)
                 .PutInt(KeyUsed, 0)
                 .PutInt(KeyFailCount, 0)
+                .PutInt(KeyBonus, 0)
                 .Apply();
         }
     }
@@ -60,12 +63,32 @@ public static class BlockerState
         set => Prefs.Edit()!.PutInt(KeyLimit, Math.Clamp(value, MinLimit, MaxLimit)).Apply();
     }
 
-    public static int RemainingSeconds => Math.Max(0, LimitMinutes * 60 - UsedSeconds);
+    /// <summary>Zusätzliche Minuten nur für heute (um Mitternacht wieder 0).</summary>
+    public static int BonusMinutes
+    {
+        get { EnsureToday(); return Prefs.GetInt(KeyBonus, 0); }
+        set { EnsureToday(); Prefs.Edit()!.PutInt(KeyBonus, Math.Clamp(value, 0, 600)).Apply(); }
+    }
+
+    public static int TotalLimitSeconds => (LimitMinutes + BonusMinutes) * 60;
+
+    public static int RemainingSeconds => Math.Max(0, TotalLimitSeconds - UsedSeconds);
+
+    // ---------- Was passiert, wenn das Limit erreicht ist ----------
+    public enum Mode { PhotosOnly = 0, CloseApp = 1 }
+
+    public static Mode BlockMode
+    {
+        get => (Mode)Prefs.GetInt(KeyMode, (int)Mode.PhotosOnly);
+        set => Prefs.Edit()!.PutInt(KeyMode, (int)value).Apply();
+    }
 
     // ---------- Sperre / Freischaltung ----------
     public static bool UnlockedToday => Prefs.GetString(KeyUnlockedDay, "") == Today;
 
     public static bool IsLocked => !UnlockedToday && RemainingSeconds <= 0;
+
+    public static void RelockToday() => Prefs.Edit()!.Remove(KeyUnlockedDay).Apply();
 
     public static void UnlockForToday() =>
         Prefs.Edit()!.PutString(KeyUnlockedDay, Today).PutInt(KeyFailCount, 0).Apply();

@@ -168,7 +168,11 @@ public class ReelsAccessibilityService : AccessibilityService
             var yt = Scan(root, pkg, YouTubeMarkers, null);
             if (!yt.FullscreenViewer) return;
             if (countTime) Count();
-            if (BlockerState.IsLocked) LeaveViewer("Shorts gesperrt");
+            if (BlockerState.IsLocked)
+            {
+                if (BlockerState.BlockMode == BlockerState.Mode.CloseApp) CloseAppAndShowLock();
+                else LeaveViewer("Shorts gesperrt");
+            }
             return;
         }
 
@@ -182,6 +186,14 @@ public class ReelsAccessibilityService : AccessibilityService
             locked = BlockerState.IsLocked;
 
             if (!locked) { _overlays.HideAll(); return; }
+
+            // Modus "App schließen": Instagram komplett zu, sobald das Limit erreicht ist
+            if (BlockerState.BlockMode == BlockerState.Mode.CloseApp)
+            {
+                _overlays.HideAll();
+                if (countTime || anyVideo) CloseAppAndShowLock();
+                return;
+            }
 
             if (ig.FullscreenViewer)
             {
