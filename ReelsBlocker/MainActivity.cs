@@ -127,6 +127,8 @@ public class MainActivity : Activity
             Toast("Limit gilt wieder");
         }, Hud.Amber);
         col.AddView(_relock, Hud.Spaced(this, 10));
+        col.AddView(Hud.Button(this, "Statistik", () =>
+            StartActivity(new Intent(this, typeof(StatsActivity)))), Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "Dienst aktivieren", OpenAccessibilitySettings), Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "PIN ändern", ChangePin), Hud.Spaced(this, 10));
         col.AddView(Hud.Button(this, "Scan-Log", ShowScanLog, Hud.Dim), Hud.Spaced(this, 10));

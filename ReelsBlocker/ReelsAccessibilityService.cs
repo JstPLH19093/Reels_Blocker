@@ -111,6 +111,7 @@ public class ReelsAccessibilityService : AccessibilityService
         _running = false;
         IsRunning = false;
         _overlays.HideAll();
+        Stats.Flush();
         base.OnDestroy();
     }
 
@@ -156,7 +157,7 @@ public class ReelsAccessibilityService : AccessibilityService
         if (FullAppPackages.Contains(pkg))
         {
             _overlays.HideAll();
-            if (countTime) Count();
+            if (countTime) Count(Stats.App.TikTok);
             if (BlockerState.IsLocked) CloseAppAndShowLock();
             return;
         }
@@ -167,7 +168,7 @@ public class ReelsAccessibilityService : AccessibilityService
             _overlays.HideAll();
             var yt = Scan(root, pkg, YouTubeMarkers, null);
             if (!yt.FullscreenViewer) return;
-            if (countTime) Count();
+            if (countTime) Count(Stats.App.YouTube);
             if (BlockerState.IsLocked)
             {
                 if (BlockerState.BlockMode == BlockerState.Mode.CloseApp) CloseAppAndShowLock();
@@ -182,7 +183,7 @@ public class ReelsAccessibilityService : AccessibilityService
             var ig = Scan(root, pkg, InstagramReelsViewer, InstagramFeedVideo);
             bool anyVideo = ig.FullscreenViewer || ig.Videos.Count > 0;
 
-            if (countTime && anyVideo) Count();
+            if (countTime && anyVideo) Count(Stats.App.Instagram);
             locked = BlockerState.IsLocked;
 
             if (!locked) { _overlays.HideAll(); return; }
@@ -201,7 +202,9 @@ public class ReelsAccessibilityService : AccessibilityService
                 LeaveViewer("Reels gesperrt – Bilder gehen weiter");
                 return;
             }
+            bool before = _overlays.AnyVisible;
             _overlays.Show(ig.Videos);
+            if (!before && _overlays.AnyVisible) Stats.AddBlock();
             if (_overlays.AnyVisible) EnsureFastLoop();
             return;
         }
@@ -209,10 +212,12 @@ public class ReelsAccessibilityService : AccessibilityService
         _overlays.HideAll();
     }
 
-    void Count()
+    void Count(Stats.App app)
     {
-        if (BlockerState.UnlockedToday || BlockerState.RemainingSeconds <= 0) return;
+        if (BlockerState.UnlockedToday) { Stats.AddSecond(app); return; } // frei, aber trotzdem mitschreiben
+        if (BlockerState.RemainingSeconds <= 0) return;                   // gesperrt -> es wird nichts geschaut
         BlockerState.AddSeconds(1);
+        Stats.AddSecond(app);
     }
 
     // ------------------------------------------------------------------
@@ -331,6 +336,7 @@ public class ReelsAccessibilityService : AccessibilityService
         if (now - _lastBlockMs < 800) return;
         _lastBlockMs = now;
         PerformGlobalAction(GlobalAction.Back);
+        Stats.AddBlock();
         if (now - _lastToastMs > 4000)
         {
             _lastToastMs = now;
@@ -344,6 +350,7 @@ public class ReelsAccessibilityService : AccessibilityService
         if (now - _lastBlockMs < 1500) return;
         _lastBlockMs = now;
 
+        Stats.AddBlock();
         PerformGlobalAction(GlobalAction.Back);
         PerformGlobalAction(GlobalAction.Home);
 
